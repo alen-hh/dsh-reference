@@ -2,11 +2,13 @@
 
 # Reference
 
+[![npm version](https://img.shields.io/npm/v/dsh-reference.svg)](https://www.npmjs.com/package/dsh-reference) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Combines two capabilities into one plugin: **selection quoting** (text in the conversation, right-sidebar file preview, or built-in browser page) and **page-element quoting** (DOM elements in the built-in browser). Both turn what you select into a conversation reference, but they land in different places: selections go into the composer draft, where you can keep editing; page elements go into a floating composer at the bottom of the page, where you can select multiple elements, interleave text, capture a boxed screenshot, and then send from the composer. There is no unified shortcut and no unified insertion behavior; each keeps the most suitable entry point.
 
 ## Installation
 
-This plugin is a DSH bundle with no build step and no dependencies.
+This plugin is a DSH bundle with no build step and no dependencies. It is published on npm as [`dsh-reference`](https://www.npmjs.com/package/dsh-reference).
 
 - **In the app**: open **Plugins** in the sidebar, select **Add plugin**, and enter `dsh-reference` (or `github:alen-hh/dsh-reference`; for a local checkout, enter its absolute path). Select **Install**, then **Enable now**; the plugin is listed as **Reference**.
 - **From the CLI**: run one of the following with the profile you use (for example `web` or `desktop`):
