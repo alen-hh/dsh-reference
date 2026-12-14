@@ -4,6 +4,21 @@
 
 Combines two capabilities into one plugin: **selection quoting** (text in the conversation, right-sidebar file preview, or built-in browser page) and **page-element quoting** (DOM elements in the built-in browser). Both turn what you select into a conversation reference, but they land in different places: selections go into the composer draft, where you can keep editing; page elements go into a floating composer at the bottom of the page, where you can select multiple elements, interleave text, capture a boxed screenshot, and then send from the composer. There is no unified shortcut and no unified insertion behavior; each keeps the most suitable entry point.
 
+## Installation
+
+This plugin is a DSH bundle with no build step and no dependencies.
+
+- **In the app**: open **Plugins** in the sidebar, select **Add plugin**, and enter `dsh-reference` (or `github:alen-hh/dsh-reference`; for a local checkout, enter its absolute path). Select **Install**, then **Enable now**; the plugin is listed as **Reference**.
+- **From the CLI**: run one of the following with the profile you use (for example `web` or `desktop`):
+
+  ```sh
+  dsh plugin --profile <profile> add dsh-reference
+  dsh plugin --profile <profile> add github:alen-hh/dsh-reference
+  dsh plugin --profile <profile> add /absolute/path/to/dsh-reference
+  ```
+
+If a bundle named `dsh-reference` is already installed, uninstall it first (from **Plugins**, or with `dsh plugin --profile <profile> remove dsh-reference`), then install again. Page-element quoting and the built-in browser features require the Desktop version of DSH; see [Limitations](#limitations).
+
 ## Reference sources
 
 | Source | How to trigger | Where it goes | What it looks like after sending |
@@ -188,3 +203,7 @@ cp "$DSH_INSTALL_DIR/node_modules/@deepseek-ai/dsh-client-shortcuts/lib/protocol
 ```
 
 Then for each `runtime × platform` call `resolveShortcutDefault` → `normalizeBinding` → `isWebBindingAllowed` (Web only) → `bindingIssue` → compare `overlappingBindings` against existing commands. `Unsupported Web shortcut` is the kind of error this step can catch early.
+
+## License
+
+MIT © Alen Hu. See [LICENSE](LICENSE).

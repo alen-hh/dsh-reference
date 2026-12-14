@@ -4,6 +4,21 @@
 
 把两类能力合成一个插件：**选区引用**（对话、右侧栏文件预览或内置浏览器页面里的文字）和**页面元素引用**（内置浏览器里的 DOM 元素）。两者都是把选中的东西变成对话引用，但落点不同：选区进入输入框草稿，可以继续编辑；页面元素进入页面底部的悬浮 composer，可以多选元素、交错写文本、框选截图，再从 composer 发送。没有统一快捷键，也没有统一的插入行为，各自保留最合适的入口。
 
+## 安装
+
+本插件是一个 DSH bundle，没有构建步骤，也没有依赖。
+
+- **在应用内**：打开侧栏的**插件**（Plugins），选择**添加插件**（Add plugin），填入 `dsh-reference`（或 `github:alen-hh/dsh-reference`；如果要从本地检出目录安装，则填入该目录的绝对路径）。点击**安装**，完成后点击**立即启用**（Enable now），插件会以 **Reference** 的名字出现。
+- **在命令行**：用你使用的 profile（例如 `web` 或 `desktop`）执行下面任意一条：
+
+  ```sh
+  dsh plugin --profile <profile> add dsh-reference
+  dsh plugin --profile <profile> add github:alen-hh/dsh-reference
+  dsh plugin --profile <profile> add /absolute/path/to/dsh-reference
+  ```
+
+如果已经安装了名为 `dsh-reference` 的组合包，先在**插件**页卸载，或执行 `dsh plugin --profile <profile> remove dsh-reference`，再重新安装。页面元素引用和内置浏览器相关功能要求 Desktop 版 DSH；见[限制](#限制)。
+
 ## 引用来源
 
 | 来源 | 怎么触发 | 进入哪里 | 发送后的样子 |
@@ -189,3 +204,7 @@ cp "$DSH_INSTALL_DIR/node_modules/@deepseek-ai/dsh-client-shortcuts/lib/protocol
 ```
 
 然后对每个 `runtime × platform` 调 `resolveShortcutDefault` → `normalizeBinding` → `isWebBindingAllowed`（仅 Web）→ `bindingIssue` → 与已有命令比 `overlappingBindings`。`Unsupported Web shortcut` 就是这一步能提前抓到的错。
+
+## 许可证
+
+MIT © Alen Hu，见 [LICENSE](LICENSE)。
