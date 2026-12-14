@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Reference",
+    "description": "Turn a text selection or a page element into a chat reference: quote a selection with the Quote text button or its shortcut (built in for the transcript, added here for Sidebar file previews and in-app browser pages); on Desktop, right-click a browser tab to start design mode (or press ⌘⇧D), then use the floating composer to pick multiple elements, interleave text, capture a region, and send. The same tab menu can add a screenshot of the visible page as an image attachment, or quote the whole page's visible text into the composer. Page elements and whole-page actions are Desktop-only."
+  }
+}

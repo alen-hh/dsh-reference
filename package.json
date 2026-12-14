@@ -1,0 +1,32 @@
+{
+  "name": "dsh-reference",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "把对话或侧边栏文档的选区，以及内置浏览器里的页面元素，变成对话引用。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "README.md",
+    "README.zh.md",
+    "test",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

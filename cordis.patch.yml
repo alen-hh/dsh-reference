@@ -1,0 +1,7 @@
+# reference：选区与页面元素的统一引用入口。
+# 选区引用走内置 quote；页面元素引用在桌面版内置浏览器中拾取并发送。
+# 客户端实现位于 ./client.js。
+- insert:
+    - id: local-reference
+      name: 'dsh-reference'
+      config: {}
