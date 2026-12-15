@@ -4,10 +4,11 @@
  * One plugin, two ways to turn something the user selected into a reference in
  * a conversation:
  *
- * - A text selection in the transcript or in a right-Sidebar file preview is
- *   inserted as a Markdown blockquote through `conversation.input.insertQuote()`
- *   — the same path the built-in quote action uses. A preview quote carries a
- *   `path:L12-L20` provenance line.
+ * - A text selection in the transcript, a right-Sidebar file preview, or a
+ *   Sidebar terminal is inserted as a Markdown blockquote through
+ *   `conversation.input.insertQuote()` — the same path the built-in quote action
+ *   uses. A preview quote carries a `path:L12-L20` provenance line; a terminal
+ *   selection is read from xterm's own selection model.
  * - A DOM element (or several) in a mounted in-app Browser tab is
  *   picked inside a floating guest composer. The composer keeps text and
  *   element chips in the user's order, and a left-drag adds a region screenshot
@@ -2436,10 +2437,141 @@ window.__ModuleLoader__.load({
       return { kind: 'preview', text: location === undefined ? text : `${location}\n${text}`, sessionId, range }
     }
 
+    /** The xterm root that owns one node, or null when the node is elsewhere. */
+    function terminalRootOf(node) {
+      const element = node === null || node === undefined ? null
+        : node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement
+      return element === null || element === undefined ? null : element.closest('.xterm')
+    }
+
+    /**
+     * Read one xterm selection through the terminal's own copy handler.
+     *
+     * xterm keeps its selection in its own model and paints it in a separate layer;
+     * `document.getSelection()` stays empty. Its copy listener on the root writes
+     * the selected text into the `clipboardData` of a `copy` event, so dispatching
+     * one with a private data object reads it without touching the clipboard,
+     * focus, or the terminal's DOM selection.
+     * @param root - the `.xterm` element.
+     * @returns normalized selected text, or ''.
+     */
+    function terminalSelectionText(root) {
+      try {
+        const chunks = []
+        const clipboardData = {
+          setData(type, value) { if (type === 'text/plain') chunks.push(String(value ?? '')) },
+          getData() { return chunks.length === 0 ? '' : chunks[chunks.length - 1] },
+        }
+        const event = new Event('copy', { cancelable: true })
+        Object.defineProperty(event, 'clipboardData', { value: clipboardData })
+        root.dispatchEvent(event)
+        return normalizePageSelection(chunks.length === 0 ? '' : chunks[chunks.length - 1])
+      } catch {
+        return ''
+      }
+    }
+
+    /**
+     * The union rectangle of one xterm selection's painted segments.
+     * @param root - the `.xterm` element.
+     * @returns the visible selection rectangle, or null when nothing is painted.
+     */
+    function terminalSelectionRect(root) {
+      let top = Infinity
+      let left = Infinity
+      let right = -Infinity
+      let bottom = -Infinity
+      for (const layer of root.querySelectorAll('.xterm-selection')) {
+        for (const node of layer.childNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE) continue
+          const rect = node.getBoundingClientRect()
+          if (rect.width === 0 || rect.height === 0) continue
+          top = Math.min(top, rect.top)
+          left = Math.min(left, rect.left)
+          right = Math.max(right, rect.right)
+          bottom = Math.max(bottom, rect.bottom)
+        }
+      }
+      if (!Number.isFinite(top)) return null
+      return { top, left, right, bottom, width: right - left, height: bottom - top }
+    }
+
+    /**
+     * Read one terminal's selection, keeping its Session and the area where it is painted.
+     * @param root - the `.xterm` element, or null outside a terminal.
+     * @returns quote text, owning Session, selection rectangle, and root; null without a selection.
+     */
+    function readTerminalSelection(root) {
+      if (root === null || root === undefined) return null
+      const text = terminalSelectionText(root)
+      if (text === '') return null
+      const sessionId = root.closest('[data-sidebar-right-session]')?.dataset.sidebarRightSession
+      if (sessionId === undefined || sessionId === '') return null
+      return { kind: 'terminal', text, sessionId, root, rect: terminalSelectionRect(root) }
+    }
+
+    /** A visible terminal selection anywhere on the page, for shortcuts outside the terminal. */
+    function visibleTerminalSelection() {
+      for (const root of document.querySelectorAll('.xterm')) {
+        const found = readTerminalSelection(root)
+        if (found !== null && found.rect !== null) return found
+      }
+      return null
+    }
+
+    /**
+     * Read the quotable selection for one input target: the terminal owns its own
+     * selection when focus is inside it; elsewhere a document selection wins and a
+     * visible terminal selection is the fallback for a selection made before refocusing.
+     * @param target - the shortcut context's focused element, when present.
+     * @returns the quote source, or null.
+     */
+    function readQuoteFor(target) {
+      const root = terminalRootOf(target)
+      if (root !== null) return readTerminalSelection(root)
+      return readSelection() ?? visibleTerminalSelection()
+    }
+
+    /** The xterm Terminal instance behind one `.xterm` root, when its React ref is reachable. */
+    function terminalInstance(root) {
+      const host = root?.parentElement
+      if (host === null || host === undefined) return null
+      const key = Object.getOwnPropertyNames(host).find(name => name.startsWith('__reactFiber$'))
+      if (key === undefined) return null
+      let fiber
+      try { fiber = host[key] } catch { return null }
+      for (let depth = 0; fiber !== null && fiber !== undefined && depth < 20; depth += 1) {
+        let hook = fiber.memoizedState
+        for (let count = 0; hook !== null && hook !== undefined && count < 200; count += 1) {
+          let current
+          try { current = hook.memoizedState?.current } catch { current = undefined }
+          if (current !== null && current !== undefined
+            && typeof current.clearSelection === 'function'
+            && typeof current.getSelection === 'function') return current
+          hook = hook.next
+        }
+        fiber = fiber.return
+      }
+      return null
+    }
+
+    /**
+     * Clear one xterm selection through the emulator instance held by the mounted
+     * terminal screen. The terminal package does not export that instance, so this
+     * walks the React fiber that owns the xterm root and looks for its ref. It is a
+     * best-effort cleanup: if that private shape changes, quoting still succeeds.
+     * @param root - the `.xterm` element.
+     */
+    function clearTerminalSelection(root) {
+      const instance = terminalInstance(root)
+      if (instance === null) return
+      try { instance.clearSelection() } catch { /* the quote already succeeded */ }
+    }
+
     /**
      * Insert the quote through the same per-session input facade the button uses.
      * @param ctx - Client root context carrying the Session service.
-     * @param found - text and owning Session from `readSelection()`.
+     * @param found - text and owning Session from `readQuoteFor()`.
      * @param t - localized copy.
      * @returns nothing.
      */
@@ -2450,7 +2582,8 @@ window.__ModuleLoader__.load({
         if (conversation === undefined || conversation === null) return
         const input = conversation.input.for(scope)
         if (!input.insertQuote(found.text)) { input.notify('error', t('quote.failed')); return }
-        document.getSelection()?.removeAllRanges()
+        if (found.kind === 'terminal') clearTerminalSelection(found.root)
+        else document.getSelection()?.removeAllRanges()
         input.focus()
       } catch (error) {
         // A shortcut must never disturb the keyboard dispatcher; the draft is simply left alone.
@@ -2460,6 +2593,18 @@ window.__ModuleLoader__.load({
 
     /** Geometry of the floating quote pill, in CSS pixels. */
     const PILL = { height: 30, halfWidth: 68, gap: 8 }
+    /** Viewport placement above (or below) a selection rectangle, or null when it is offscreen. */
+    function pillSpot(rect, view) {
+      if (rect === null || (rect.width === 0 && rect.height === 0)
+        || rect.bottom < 0 || rect.top > view.innerHeight) return null
+      const above = rect.top - PILL.gap - PILL.height
+      const top = above >= PILL.gap
+        ? above
+        : Math.min(rect.bottom + PILL.gap, view.innerHeight - PILL.height - PILL.gap)
+      const centred = rect.left + rect.width / 2
+      const left = Math.min(Math.max(centred, PILL.halfWidth), view.innerWidth - PILL.halfWidth)
+      return { left, top }
+    }
     /** Styling shared with the Chat selection action so both pills look like one control. */
     const PILL_CSS = '.dsh-sq-pill{position:fixed;transform:translateX(-50%);pointer-events:auto;'
       + 'padding:5px 10px;border:none;border-radius:999px;corner-shape:round;'
@@ -2472,58 +2617,70 @@ window.__ModuleLoader__.load({
       + '.dsh-sq-pill:hover,.dsh-sq-pill:focus-visible{background:var(--dsw-alias-button-floating-hover)}'
 
     /**
-     * The quote action floating over a selection inside a right-Sidebar file preview.
+     * The quote action floating over a selection inside a right-Sidebar file preview
+     * or an xterm terminal screen.
      *
      * Chat owns the equivalent surface for transcript text, so this entry claims preview
-     * selections only and the two never appear together. The frame-wide layer sits outside
-     * every column and scroll container, so the pill places itself from viewport coordinates
-     * and disappears as soon as the content moves underneath it.
+     * and terminal selections only and the surfaces never compete. The frame-wide layer
+     * sits outside every column and scroll container, so the pill places itself from
+     * viewport coordinates and disappears as soon as the content moves underneath it.
      * @param props - Client context and bound copy.
-     * @returns the stylesheet plus the pill while a preview selection is quotable.
+     * @returns the stylesheet plus the pill while a preview or terminal selection is quotable.
      */
     function QuotePill({ ctx, t }) {
       const [found, setFound] = useState(null)
       const [spot, setSpot] = useState(null)
       const button = useRef(null)
+      const shownKind = useRef(null)
+      const lastTerminal = useRef(null)
 
       useEffect(() => {
         const view = window
-        const hide = () => { setFound(null); setSpot(null) }
-        const evaluate = () => {
-          const selection = document.getSelection()
-          const current = selection === null || selection.isCollapsed ? null : readSelection()
-          // Transcript selections already have Chat's own action; only previews get this pill.
-          if (current === null || current.kind !== 'preview') { hide(); return }
-          const rect = current.range.getBoundingClientRect()
-          if ((rect.width === 0 && rect.height === 0) || rect.bottom < 0 || rect.top > view.innerHeight) {
-            hide()
-            return
-          }
-          const above = rect.top - PILL.gap - PILL.height
-          const top = above >= PILL.gap
-            ? above
-            : Math.min(rect.bottom + PILL.gap, view.innerHeight - PILL.height - PILL.gap)
-          const centred = rect.left + rect.width / 2
-          const left = Math.min(Math.max(centred, PILL.halfWidth), view.innerWidth - PILL.halfWidth)
-          setFound(current)
-          setSpot({ left, top })
+        const hide = () => { shownKind.current = null; setFound(null); setSpot(null) }
+        const show = (current, where) => { shownKind.current = current.kind; setFound(current); setSpot(where) }
+        const evaluate = (event) => {
+          if (event?.type === 'keyup' && event.key === 'Escape') { hide(); return }
+          // A terminal paints its own selection; a document selection elsewhere has no
+          // xterm root, so the two surfaces never compete for the same pill.
+          const root = terminalRootOf(event?.target)
+            ?? terminalRootOf(document.activeElement)
+            ?? lastTerminal.current
+          const current = root !== null ? readTerminalSelection(root) : readSelection()
+          // Transcript selections already have Chat's own action; only previews and
+          // terminals get this pill.
+          if (current === null || (current.kind !== 'preview' && current.kind !== 'terminal')) { hide(); return }
+          const rect = current.kind === 'terminal' ? current.rect : current.range.getBoundingClientRect()
+          const where = pillSpot(rect, view)
+          if (where === null) { hide(); return }
+          show(current, where)
         }
         const onSelectionChange = () => {
           const selection = document.getSelection()
-          if (selection === null || selection.isCollapsed) hide()
+          if (selection === null || selection.isCollapsed) {
+            // Terminal selections never reach the DOM selection, so they survive this event.
+            if (shownKind.current !== 'terminal') hide()
+            return
+          }
+          hide()
         }
         const onPointerDown = (event) => {
           // Pressing the pill must keep the selection it is about to quote.
           if (button.current !== null && event.target instanceof Node && button.current.contains(event.target)) return
+          lastTerminal.current = terminalRootOf(event.target)
           hide()
         }
         const onKeyDown = (event) => { if (event.key === 'Escape') hide() }
+        const onWheel = (event) => {
+          // xterm scrolls its own buffer instead of a scrollable child.
+          if (terminalRootOf(event.target) !== null) hide()
+        }
 
         document.addEventListener('selectionchange', onSelectionChange)
         document.addEventListener('pointerup', evaluate)
         document.addEventListener('keyup', evaluate)
         document.addEventListener('keydown', onKeyDown)
         document.addEventListener('pointerdown', onPointerDown, true)
+        document.addEventListener('wheel', onWheel, true)
         view.addEventListener('scroll', hide, true)
         view.addEventListener('resize', hide)
         return () => {
@@ -2532,6 +2689,7 @@ window.__ModuleLoader__.load({
           document.removeEventListener('keyup', evaluate)
           document.removeEventListener('keydown', onKeyDown)
           document.removeEventListener('pointerdown', onPointerDown, true)
+          document.removeEventListener('wheel', onWheel, true)
           view.removeEventListener('scroll', hide, true)
           view.removeEventListener('resize', hide)
         }
@@ -2553,7 +2711,7 @@ window.__ModuleLoader__.load({
           onPointerDown: (event) => { event.preventDefault() },
           onClick: () => {
             insertQuote(ctx, found, t)
-            document.getSelection()?.removeAllRanges()
+            shownKind.current = null
             setFound(null)
             setSpot(null)
           },
@@ -2616,12 +2774,12 @@ window.__ModuleLoader__.load({
             label: () => t('quote.add'),
             aliases: ['quote', 'cite', '引用', '引用文本'],
             defaults,
-            // Quoting needs the transcript selection, never the terminal; the composer
-            // stays allowed so a selection made before refocusing still works.
-            regions: ['page', 'editable'],
+            // Terminal focus owns a terminal selection; the composer stays allowed so a
+            // selection made before refocusing still works.
+            regions: ['page', 'editable', 'terminal'],
             modals: [],
-            resolve() {
-              const found = readSelection()
+            resolve(context) {
+              const found = readQuoteFor(context?.target)
               if (found === null) return { status: 'blocked', reason: t('quote.none') }
               return { status: 'handled', run: () => { insertQuote(ctx, found, t) } }
             },

@@ -4,7 +4,7 @@
 
 [![npm 版本](https://img.shields.io/npm/v/dsh-reference.svg)](https://www.npmjs.com/package/dsh-reference) [![许可证：MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-把两类能力合成一个插件：**选区引用**（对话、右侧栏文件预览或内置浏览器页面里的文字）和**页面元素引用**（内置浏览器里的 DOM 元素）。两者都是把选中的东西变成对话引用，但落点不同：选区进入输入框草稿，可以继续编辑；页面元素进入页面底部的悬浮 composer，可以多选元素、交错写文本、框选截图，再从 composer 发送。没有统一快捷键，也没有统一的插入行为，各自保留最合适的入口。
+把两类能力合成一个插件：**选区引用**（对话、右侧栏文件预览、侧边栏终端或内置浏览器页面里的文字）和**页面元素引用**（内置浏览器里的 DOM 元素）。两者都是把选中的东西变成对话引用，但落点不同：选区进入输入框草稿，可以继续编辑；页面元素进入页面底部的悬浮 composer，可以多选元素、交错写文本、框选截图，再从 composer 发送。没有统一快捷键，也没有统一的插入行为，各自保留最合适的入口。
 
 ## 安装
 
@@ -26,6 +26,7 @@
 | 来源 | 怎么触发 | 进入哪里 | 发送后的样子 |
 | --- | --- | --- | --- |
 | 对话 / 侧边栏文件预览的选区 | 浮层「引用文本」按钮，或快捷键 | 输入框草稿（可继续写） | Markdown blockquote；文件预览的引用带 `path:L12-L20` |
+| 侧边栏终端的选区 | 浮层「引用文本」按钮，或快捷键 | 输入框草稿（可继续写） | Markdown blockquote；只包含选中文本 |
 | 内置浏览器页面的文本 | 页面内划选 →「引用文本」胶囊 | 输入框草稿（可继续写） | Markdown blockquote；摘要带页面标题、URL、选区字数 |
 | 内置浏览器的页面元素 | 标签页右键「开启设计模式」，或快捷键 | 页面底部悬浮 composer（文本 + 元素 chip + 框选截图） | 交错的文本 / `<dom_info>` 快照显示为多个引用胶囊；截图显示为图片附件 |
 
@@ -35,6 +36,7 @@
 1. 选中一段文本：
    - **对话里**：用户消息、已完成的助手消息、非运行中的思考内容；
    - **右侧栏文件预览里**：代码、纯文本、Markdown、PDF、表格等渲染器；
+   - **侧边栏终端里**：xterm 终端屏幕中划选的文字（鼠标拖动、双击、三击或全选）；
    - **内置浏览器页面里**：页面内浮出「引用文本」胶囊（见「内置浏览器页面文本」）。
 2. 点浮出的「引用文本」按钮，或按快捷键（页面内选区走页面胶囊，不走这里的快捷键）：
 
@@ -56,23 +58,28 @@
 
 `isWebBindingAllowed()` 在 Linux Web 上只放行 `Mod+/`、`Mod+Shift+,`、`Mod+Shift+.` 和 `Ctrl+反引号` 这几组，其余组合作为默认值会让 `ctx.shortcuts.register()` 抛 `Unsupported Web shortcut: local.quote.add`，整个客户端插件的同步都会失败（插件列表里显示「本页面的插件未能完成同步」）。所以 Linux Web 不声明默认值，需要在速查里自己录，且同样受这份白名单约束。
 
-### 右侧栏预览的浮层按钮
+### 右侧栏预览与终端的浮层按钮
 
-对话里的「引用文本」是 `dsh-message-quotes` 通过 Chat 的选区操作位渲染的；侧边栏文件预览没有这个位，所以本插件用 `shell.overlay`（frame-wide floating layer）自己画一颗同等外观的胶囊按钮：选中预览里的文字后浮在选区上方，点击即引用，样式与 Chat 那颗共用同一组 `--dsw-alias-button-floating-*` token。
+对话里的「引用文本」是 `dsh-message-quotes` 通过 Chat 的选区操作位渲染的；侧边栏文件预览和终端都没有这个位，所以本插件用 `shell.overlay`（frame-wide floating layer）自己画一颗同等外观的胶囊按钮：选中预览或终端里的文字后浮在选区上方，点击即引用，样式与 Chat 那颗共用同一组 `--dsw-alias-button-floating-*` token。
 
-- 只对**预览**选区出现；对话选区委派给 Chat 自己的按钮，两者不会同时冒出来。
+- 只对**预览**和**终端**选区出现；对话选区委派给 Chat 自己的按钮，两者不会同时冒出来。
 - 滚动、缩放窗口、按 Esc、在别处按下指针或选区塌陷时自动消失（浮层在滚动容器之外，位置不会跟着内容走，所以选择直接收起来）。
 - 按下按钮时会 `preventDefault()`，不会破坏即将引用的选区。
 - 按钮用 `createPortal` 挂到 `#root` 旁边、`z-index: 60`：frame 的 `shell.overlay` 层是 20，而「右侧栏全屏」面板是 40 —— 那个状态恰好是读文档最常用的，直接放在 overlay 层里会被面板盖住。
+- 终端选区由 xterm 自己保存和绘制，不在 `document.getSelection()` 里。浮层通过向 `.xterm` 派发一个带私有 `clipboardData` 的 `copy` 事件读取 xterm 的选中文本（不写系统剪贴板、不改变焦点），位置取 `.xterm-selection` 中可见高亮矩形的并集。
+- 引用终端选区后，插件尽力通过终端屏幕组件持有的 xterm 实例调用 `clearSelection()`；这层内部接入若在 DSH 升级后改变，引用仍会成功，只是选区高亮可能保留。
 
-### 宿主侧两种选区来源
+### 宿主侧选区来源
 
 | 来源 | 准入条件 | 会话归属 | 引用内容 |
 | --- | --- | --- | --- |
 | 对话正文 | 选区在 `[data-text-interaction-source]` 内 | 最近的 `[data-conversation-session]` | 选中文本 |
 | 文件预览 | 选区在 `[data-textpreview-content]` 内（预览头部与工具栏不算） | 预览地址里的 Session；绝对路径地址回落到侧边栏的 Session | `path:L12-L20` + 选中文本 |
+| 侧边栏终端 | 选区在 `.xterm` 内（xterm 自己绘制的选区，不是 DOM Selection） | 最近的 `[data-sidebar-right-session]` | 选中文本（归一化换行、NBSP 和行尾空白） |
 
 代码预览的行号是 CSS 计数器（`content: counter(source-line)` + `user-select: none`），**不在 DOM 文本里**，所以引用的代码本身是干净的；行号由 `pre .line` 的序号还原。纯文本预览的每一行带 `data-textpreview-line`，直接读。
+
+终端选区不能走宿主侧的文件/对话选区投影：xterm 把选区保存在自己的缓冲区模型中，DOM 里的高亮层只有位置矩形。焦点位于终端时快捷键引用该终端的选区；焦点在草稿等位置时，若没有 DOM 选区，则回落到页面上可见的终端选区，这样先划选终端、再点回输入框也能继续引用。
 
 ## 内置浏览器页面文本
 
@@ -155,6 +162,9 @@ userMsg <dom_info>{"url":"…","selector":"…","tag":"…","attrs":{…},"text"
 
 - **网页文本引用、页面元素引用、框选截图与引用整页仅在桌面版 DSH 的内置浏览器中可用。** 普通浏览器里该浏览器用跨域 `iframe` 承载页面，宿主无法注入选区监听或读取页面 DOM，因此这些入口都不会出现。
 - 网页文本引用只读取顶层页面的 `window.getSelection()`：跨域 iframe、PDF、canvas、图片里的文字拿不到；输入框/textarea 的选区也不处理。页面自己的选区 UI 或顶层弹层可能盖住胶囊。
+- 终端选区引用依赖 xterm 自己的选区模型和 `copy` 处理器；xterm 之外的区域、终端里的输入框/输入法组合文本不在选区模型里。Web 与 Desktop 的侧边栏终端都支持这个入口。
+- 终端必须处于 xterm 的选区状态（鼠标拖动、双击、三击或全选）才可引用。焦点在终端里时只引用该终端的选区；焦点离开终端后，快捷键才会回落到页面上可见的终端选区。
+- 终端引用只发送选中文本，不附带终端标题、标签页名或命令来源；换行、NBSP 和行尾空白会归一化。清除终端选区高亮依赖终端组件的内部 ref，DSH 升级后可能失效（引用本身仍可用）。
 - 网页「引用文本」胶囊在**设计模式期间自动收起**，标签页截图时也会隐藏；页面导航后自动重新注入。引用完成后选区保留，但需要重新划选才会再次出现胶囊。
 - 设计模式的悬浮 composer 在页面内；页面导航/刷新会丢失尚未返回给宿主的草稿（当前架构限制）。退出/发送失败/截图失败仍会保留草稿，可从标签页菜单恢复。
 - 每次点击都在 composer 光标处插入一个元素 chip，最多 20 个元素；页面自身的链接、按钮和文本选择在设计模式下被抑制。
@@ -181,6 +191,7 @@ userMsg <dom_info>{"url":"…","selector":"…","tag":"…","attrs":{…},"text"
 ## 与上游的关系
 
 - 选区一半是临时方案。内置 `dsh-message-quotes` 若要自带快捷键，正确做法是在它自己的 `apply()` 里 `ctx.shortcuts.register()` 一条命令，并让按钮和命令共用同一个「选区 → 文本」函数；文件预览这一半则更适合做进 Sidebar 的预览组件，而不是逐个爬 DOM。那时可以删掉这一半（命令 ID 是 `local.quote.add`，不会冲突）。
+- 终端选区一半依赖 xterm 的实现细节：`.xterm` 上的 `copy` 事件处理器负责提供 `selectionText`，`.xterm-selection` 的高亮层提供位置矩形，清除高亮则通过终端屏幕组件的 React ref 取得 xterm 实例。这些都不是公开契约，DSH/xterm 升级后需要复查。
 - 元素一半依赖 `data-sidebar-right-tab`、`tab` 右键菜单、`ctx.shortcuts`、`dshDesktop.browser` 的 `executeJavaScript`/`capturePage`、页面内 `contenteditable`，以及 `fileUpload.uploadImage` + `session.prompt` 的图片 receipt。这些不是公开契约，DSH 升级后需要复查。
 - 网页文本引用依赖页面内注入的 `browserPageQuote` 胶囊、`window.getSelection()`、宿主侧的 `MutationObserver`/`dom-ready` 重注入，以及输入框的 `insertQuote(text, summary)`。这些也不是公开契约，DSH 升级后需要复查。
 - 页面内草稿没有 `<user_input>` 包装，依赖 `domInfoRule` 的逐块匹配；旧消息规则 `userInputRule` 已收紧为旧格式，避免误吞新消息。
@@ -195,7 +206,7 @@ node test/client.test.mjs
 node test/picker.test.mjs
 ```
 
-`client.test.mjs` 用最小 DOM shim 跑真实的 `client.js`，覆盖：一个模块/合并注册、网页选区归一化/摘要、多元素交错 `<dom_info>` 规则、旧 `<user_input>` 兼容、draft 文本构建/转义、图片 receipt 发送、桌面元素命令与右键菜单、命令注册与默认键位、对话文本投影、代码预览行号、纯文本行号、绝对路径地址的会话回落、无选区、不可引用区域、会话缺失。
+`client.test.mjs` 用最小 DOM shim 跑真实的 `client.js`，覆盖：一个模块/合并注册、网页选区归一化/摘要、终端选区文本提取/归一化/会话归属/选区清除、焦点离开终端后的可见选区回落、多元素交错 `<dom_info>` 规则、旧 `<user_input>` 兼容、draft 文本构建/转义、图片 receipt 发送、桌面元素命令与右键菜单、命令注册与默认键位、对话文本投影、代码预览行号、纯文本行号、绝对路径地址的会话回落、无选区、不可引用区域、会话缺失。
 
 `picker.test.mjs` 用最小 DOM shim 直接执行 shipped 的页面内 `browserElementPicker` 和 `browserPageQuote`，覆盖：composer 初始化、prefill 恢复与序列化、连续点击、光标位置插入、拖动框选返回 capture rect、退出清理，以及网页选区胶囊的显示/点击/引用结果。真实页面里的渲染、输入法、`capturePage`、图片上传和页面导航仍需实机验证。
 

@@ -5,9 +5,9 @@
  * this test runs the shipped `client.js` against a minimal DOM shim. It proves:
  *
  * - the one module registers both sources and the shared copy;
- * - the quote command refuses non-quotable selections and projects both quote
- *   sources — conversation text and a Sidebar file preview — with the text and
- *   insertion call they should;
+ * - the quote command refuses non-quotable selections and projects every quote
+ *   source — conversation text, a Sidebar file preview, and an xterm terminal
+ *   selection — with the text and insertion call they should;
  * - the element `<dom_info>` / `<user_input>` rules turn a sent message back
  *   into a chip label and the user's own words;
  * - the desktop-only element command and tab menu appear only with the desktop
@@ -38,6 +38,8 @@ const PREDICATES = {
   '[data-textpreview-line]': element => element.line !== undefined,
   '[data-sidebar-right-session]': element => element.sidebarSession !== undefined,
   '[data-code-preview]': element => element.codePreview === true,
+  '.xterm': element => (element.classes ?? []).includes('xterm'),
+  '.xterm-selection': element => (element.classes ?? []).includes('xterm-selection'),
   '[contenteditable="true"]': element => element.editable === true,
   input: element => element.tagName === 'INPUT',
   textarea: element => element.tagName === 'TEXTAREA',
@@ -74,6 +76,13 @@ function element(tagName, props = {}, children = []) {
     ...props,
     dataset,
     matches(selector) { return matches(node, selector) },
+    dispatchEvent(event) {
+      if (event.type === 'copy' && typeof node.onCopy === 'function') {
+        node.onCopy(event)
+        return true
+      }
+      return true
+    },
     closest(selector) {
       for (let current = node; current !== null; current = current.parentElement) {
         if (current.nodeType === ELEMENT_NODE && matches(current, selector)) return current
@@ -128,7 +137,12 @@ function loadPlugin() {
     },
   }
   const Node = { TEXT_NODE, ELEMENT_NODE }
-  const document = { getSelection: () => selection, querySelector: () => currentFrame }
+  const document = {
+    getSelection: () => selection,
+    querySelector: () => currentFrame,
+    querySelectorAll: selector => (selector === '.xterm' ? terminalRoots : []),
+    get activeElement() { return activeElement },
+  }
   // eslint-disable-next-line no-new-func
   new Function('window', 'document', 'Node', 'console', code)(window, document, Node, console)
   assert.ok(plugin, 'client.js must register one module')
@@ -215,6 +229,60 @@ let capturedSummary
 let selection
 let cleared
 let currentFrame = null
+let terminalRoots = []
+let activeElement = null
+
+/**
+ * A mounted xterm screen: painted selection segments, its copy handler, the
+ * hidden textarea, the Session owner, and the React ref host that exposes the
+ * emulator instance for clearing the selection.
+ */
+function terminalTree({
+  text = 'hello world\nsecond line',
+  session = 'session-1',
+  rect = { left: 20, top: 40, right: 220, bottom: 80 },
+  lines = 1,
+} = {}) {
+  const segments = []
+  const height = rect.bottom - rect.top
+  for (let index = 0; index < lines; index += 1) {
+    const top = rect.top + index * (height / lines)
+    const width = rect.right - rect.left
+    const segment = { left: rect.left, top, width, height: height / lines }
+    segments.push(element('DIV', {
+      getBoundingClientRect: () => ({
+        ...segment,
+        right: segment.left + segment.width,
+        bottom: segment.top + segment.height,
+      }),
+    }))
+  }
+  const textarea = element('TEXTAREA')
+  const root = element('DIV', { classes: ['xterm'] }, [
+    element('DIV', { classes: ['xterm-selection'] }, segments),
+    textarea,
+  ])
+  root.onCopy = (event) => {
+    if (text !== '') event.clipboardData.setData('text/plain', text)
+  }
+  const cleared = []
+  const instance = {
+    clearSelection() { cleared.push(true) },
+    getSelection() { return text },
+  }
+  const host = element('DIV', {}, [root])
+  // React stores the fiber on the host element; the component fiber holding the
+  // terminal ref sits one level above that host fiber.
+  host['__reactFiber$test'] = {
+    memoizedState: null,
+    return: {
+      memoizedState: { memoizedState: { current: null }, next: { memoizedState: { current: instance }, next: null } },
+      return: null,
+    },
+  }
+  const owner = session === null ? host : element('DIV', { sidebarSession: session }, [host])
+  return { root, textarea, host, owner, cleared }
+}
 
 /** A 1x1 PNG, enough to exercise the data-URL -> File conversion. */
 const PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII='
@@ -277,6 +345,8 @@ function setup({
   draftsSupported = true,
 } = {}) {
   const tree = TREES[surface]()
+  terminalRoots = []
+  activeElement = null
   const range = {
     startContainer: tree.selection,
     endContainer: tree.end,
@@ -386,7 +456,7 @@ let report = 0
   assert.equal(typeof chip.component, 'function')
 
   assert.deepEqual(rules.map(rule => rule.id), ['browserElement', 'browserElementInput'])
-  assert.deepEqual(command.regions, ['page', 'editable'])
+  assert.deepEqual(command.regions, ['page', 'editable', 'terminal'])
   assert.deepEqual(command.modals, [])
   // Linux Web admits only a fixed set of combinations, so it stays unbound by default.
   assert.deepEqual(Object.keys(command.defaults).sort(), [
@@ -761,6 +831,71 @@ let report = 0
 {
   const { command } = setup({ collapsed: true })
   assert.deepEqual(command.resolve(), { status: 'blocked', reason: 'quote.none' })
+  report += 1
+}
+
+// Terminal selection: xterm's copy handler supplies the text and its Session
+{
+  const { command, focused } = setup()
+  const terminal = terminalTree({ text: '  hello\u00a0world\r\n\r\n\r\nnext  ', lines: 2 })
+  terminalRoots = [terminal.root]
+  activeElement = terminal.textarea
+  cleared = false
+  const resolution = command.resolve({ target: terminal.textarea })
+  assert.equal(resolution.status, 'handled')
+  captured = undefined
+  resolution.run()
+  assert.equal(captured, 'hello world\n\nnext')
+  assert.equal(terminal.cleared.length, 1)
+  assert.equal(cleared, false, 'the DOM selection belongs to another surface')
+  assert.equal(focused.length, 2, 'insertQuote focuses, then the plugin refocuses the composer')
+  report += 1
+}
+
+// Terminal selection is not cleared when the composer refuses the quote
+{
+  const { command } = setup({ insertQuoteResult: false })
+  const terminal = terminalTree({ text: 'keep this' })
+  terminalRoots = [terminal.root]
+  activeElement = terminal.textarea
+  const resolution = command.resolve({ target: terminal.textarea })
+  assert.equal(resolution.status, 'handled')
+  resolution.run()
+  assert.equal(terminal.cleared.length, 0)
+  report += 1
+}
+
+// A terminal selection made before refocusing still quotes from the composer
+{
+  const { command } = setup({ collapsed: true })
+  const terminal = terminalTree({ text: 'earlier selection', lines: 2 })
+  terminalRoots = [terminal.root]
+  activeElement = element('DIV', {})
+  const resolution = command.resolve({ target: activeElement })
+  assert.equal(resolution.status, 'handled')
+  captured = undefined
+  resolution.run()
+  assert.equal(captured, 'earlier selection')
+  assert.equal(terminal.cleared.length, 1)
+  report += 1
+}
+
+// A terminal without a selection or without an owning Session cannot quote
+{
+  const empty = setup()
+  const terminal = terminalTree({ text: '' })
+  terminalRoots = [terminal.root]
+  activeElement = terminal.textarea
+  assert.deepEqual(empty.command.resolve({ target: terminal.textarea }), {
+    status: 'blocked', reason: 'quote.none',
+  })
+  report += 1
+
+  const orphan = setup({ collapsed: true })
+  const ownerless = terminalTree({ text: 'orphan', session: null })
+  terminalRoots = [ownerless.root]
+  activeElement = ownerless.textarea
+  assert.equal(orphan.command.resolve({ target: ownerless.textarea }).status, 'blocked')
   report += 1
 }
 

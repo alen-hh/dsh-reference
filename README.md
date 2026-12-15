@@ -4,7 +4,7 @@
 
 [![npm version](https://img.shields.io/npm/v/dsh-reference.svg)](https://www.npmjs.com/package/dsh-reference) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Combines two capabilities into one plugin: **selection quoting** (text in the conversation, right-sidebar file preview, or built-in browser page) and **page-element quoting** (DOM elements in the built-in browser). Both turn what you select into a conversation reference, but they land in different places: selections go into the composer draft, where you can keep editing; page elements go into a floating composer at the bottom of the page, where you can select multiple elements, interleave text, capture a boxed screenshot, and then send from the composer. There is no unified shortcut and no unified insertion behavior; each keeps the most suitable entry point.
+Combines two capabilities into one plugin: **selection quoting** (text in the conversation, right-sidebar file preview, sidebar terminal, or built-in browser page) and **page-element quoting** (DOM elements in the built-in browser). Both turn what you select into a conversation reference, but they land in different places: selections go into the composer draft, where you can keep editing; page elements go into a floating composer at the bottom of the page, where you can select multiple elements, interleave text, capture a boxed screenshot, and then send from the composer. There is no unified shortcut and no unified insertion behavior; each keeps the most suitable entry point.
 
 ## Installation
 
@@ -26,6 +26,7 @@ If a bundle named `dsh-reference` is already installed, uninstall it first (from
 | Source | How to trigger | Where it goes | What it looks like after sending |
 | --- | --- | --- | --- |
 | Selection in the conversation / sidebar file preview | Floating "Quote text" button, or a shortcut | Composer draft (can keep writing) | Markdown blockquote; file-preview quotes include `path:L12-L20` |
+| Selection in the sidebar terminal | Floating "Quote text" button, or a shortcut | Composer draft (can keep writing) | Markdown blockquote; just the selected text |
 | Text in a built-in browser page | Select in the page → "Quote text" pill | Composer draft (can keep writing) | Markdown blockquote; summary includes page title, URL, selection character count |
 | Page element in the built-in browser | Right-click the tab → "Start design mode", or a shortcut | Floating composer at the bottom of the page (text + element chips + boxed screenshot) | Interleaved text / `<dom_info>` snapshots shown as multiple quote chips; screenshots shown as image attachments |
 
@@ -34,6 +35,7 @@ If a bundle named `dsh-reference` is already installed, uninstall it first (from
 1. Select a piece of text:
    - **In the conversation**: user messages, completed assistant messages, thinking content that is not running;
    - **In the right-sidebar file preview**: code, plain text, Markdown, PDF, tables, and other renderers;
+   - **In the sidebar terminal**: text selected in an xterm terminal screen (drag, double-click, triple-click, or select all);
    - **In a built-in browser page**: a "Quote text" pill floats in the page (see "Built-in browser page text").
 2. Click the floating "Quote text" button, or press the shortcut (in-page selections use the page pill, not the shortcut here):
 
@@ -55,23 +57,28 @@ To rebind: **Settings → Shortcuts** (or open the cheatsheet with `Mod + /` and
 
 `isWebBindingAllowed()` on Linux Web only allows `Mod+/`, `Mod+Shift+,`, `Mod+Shift+.`, and `Ctrl+backtick`; using any other combination as a default would make `ctx.shortcuts.register()` throw `Unsupported Web shortcut: local.quote.add`, and the whole client plugin's synchronization would fail (the plugin list shows "Plugins on this page failed to sync"). So Linux Web declares no default value and you have to record one yourself in the cheatsheet, and it is likewise subject to that whitelist.
 
-### The floating button for sidebar previews
+### The floating button for sidebar previews and terminals
 
-In the conversation, "Quote text" is rendered by `dsh-message-quotes` through Chat's selection action slot; the sidebar file preview has no such slot, so this plugin draws an equally styled pill button itself with `shell.overlay` (a frame-wide floating layer): after selecting text in the preview, it floats above the selection, and clicking it quotes the text; its style shares the same set of `--dsw-alias-button-floating-*` tokens as Chat's button.
+In the conversation, "Quote text" is rendered by `dsh-message-quotes` through Chat's selection action slot; sidebar file previews and terminals have no such slot, so this plugin draws an equally styled pill button itself with `shell.overlay` (a frame-wide floating layer): after selecting text in a preview or terminal, it floats above the selection, and clicking it quotes the text; its style shares the same set of `--dsw-alias-button-floating-*` tokens as Chat's button.
 
-- It appears only for **preview** selections; conversation selections are delegated to Chat's own button, so the two never appear at the same time.
+- It appears only for **preview** and **terminal** selections; conversation selections are delegated to Chat's own button, so the two never appear at the same time.
 - It disappears automatically when scrolling, resizing the window, pressing Esc, pressing the pointer elsewhere, or when the selection collapses (the overlay is outside the scroll container and its position does not follow the content, so it simply hides).
 - Pressing the button calls `preventDefault()` so it does not destroy the selection about to be quoted.
 - The button is mounted via `createPortal` next to `#root` with `z-index: 60`: the frame's `shell.overlay` layer is 20, while the "right sidebar fullscreen" panel is 40 — that state happens to be the most common one for reading documents, and if placed directly in the overlay layer it would be covered by the panel.
+- A terminal selection is owned and painted by xterm and is not in `document.getSelection()`. The pill reads xterm's selected text by dispatching a `copy` event with a private `clipboardData` to `.xterm` (it neither writes the system clipboard nor changes focus), and takes its position from the union of visible highlight rectangles in `.xterm-selection`.
+- After quoting a terminal selection, the plugin makes a best effort to call `clearSelection()` on the xterm instance held by the mounted terminal screen. If that private integration changes in a DSH upgrade, quoting still succeeds and only the highlight may remain.
 
-### Two selection sources on the host side
+### Selection sources on the host side
 
 | Source | Admission condition | Session attribution | Quoted content |
 | --- | --- | --- | --- |
 | Conversation body | Selection inside `[data-text-interaction-source]` | Nearest `[data-conversation-session]` | Selected text |
 | File preview | Selection inside `[data-textpreview-content]` (preview header and toolbar do not count) | The Session from the preview address; absolute-path addresses fall back to the sidebar's Session | `path:L12-L20` + selected text |
+| Sidebar terminal | Selection inside `.xterm` (xterm's own selection, not a DOM Selection) | Nearest `[data-sidebar-right-session]` | Selected text (newlines, NBSP, and trailing whitespace normalized) |
 
 Code preview line numbers are CSS counters (`content: counter(source-line)` + `user-select: none`), **not in the DOM text**, so the quoted code itself is clean; line numbers are reconstructed from the ordinal of `pre .line`. Each line of the plain-text preview carries `data-textpreview-line` and is read directly.
+
+Terminal selections cannot use the host-side file/conversation projection: xterm keeps its selection in its own buffer model, and the DOM highlight layer only carries position rectangles. When focus is inside a terminal, the shortcut quotes that terminal's selection; when focus is elsewhere, the composer included, and there is no DOM selection, the shortcut falls back to a visible terminal selection — so selecting in a terminal and then clicking back into the composer still works.
 
 ## Built-in browser page text
 
@@ -154,6 +161,9 @@ Both are also registered as window shortcut commands (`reference.capture-tab`, `
 
 - **Web page text quoting, page element quoting, boxed screenshots, and quote whole page are available only in the Desktop version of DSH's built-in browser.** In an ordinary browser, the built-in browser hosts pages in a cross-origin `iframe`; the host cannot inject selection listeners or read the page DOM, so none of these entry points appear.
 - Web page text quoting only reads the top-level page's `window.getSelection()`: text in cross-origin iframes, PDFs, canvas, or images cannot be obtained; selections in input/textarea are not handled either. The page's own selection UI or top-level popups may cover the pill.
+- Terminal selection quoting depends on xterm's own selection model and `copy` handler; text outside xterm, and input/IME composition text inside the terminal, is not part of that model. Both Web and Desktop sidebar terminals support this entry point.
+- A terminal can be quoted only while it has an xterm selection (drag, double-click, triple-click, or select all). With focus inside the terminal, only that terminal's selection is quoted; only after focus leaves the terminal does the shortcut fall back to a visible terminal selection on the page.
+- A terminal quote carries just the selected text — no terminal title, tab name, or command source — with newlines, NBSP, and trailing whitespace normalized. Clearing the terminal highlight relies on the terminal component's internal ref; it may stop working after a DSH upgrade, while quoting itself still works.
 - The web "Quote text" pill **automatically folds during design mode** and is also hidden during tab screenshots; it re-injects automatically after page navigation. The selection stays after quoting, but you need to select again for the pill to reappear.
 - The design-mode floating composer is inside the page; page navigation/refresh loses the draft that has not yet returned to the host (current architecture limitation). Exiting / send failure / screenshot failure still keep the draft, which can be restored from the tab menu.
 - Each click inserts an element chip at the composer cursor, at most 20 elements; the page's own links, buttons, and text selection are suppressed in design mode.
@@ -180,6 +190,7 @@ Disable **"Reference"** in **Settings → Plugins**; no restart is needed. After
 ## Relationship to upstream
 
 - The selection half is a temporary solution. If the built-in `dsh-message-quotes` wants its own shortcut, the right approach is to `ctx.shortcuts.register()` a command in its own `apply()` and have the button and command share the same "selection → text" function; the file preview half is better built into the Sidebar's preview component than scraping the DOM one by one. Then this half can be removed (the command ID is `local.quote.add`, so there is no conflict).
+- The terminal selection half depends on xterm implementation details: the `copy` event handler on `.xterm` supplies `selectionText`, the `.xterm-selection` highlight layer supplies position rectangles, and clearing the highlight reaches the xterm instance through the React ref of the mounted terminal screen. These are not public contracts and need re-checking after DSH/xterm upgrades.
 - The element half depends on `data-sidebar-right-tab`, the `tab` context menu, `ctx.shortcuts`, `dshDesktop.browser`'s `executeJavaScript`/`capturePage`, in-page `contenteditable`, and the image receipt of `fileUpload.uploadImage` + `session.prompt`. These are not public contracts and need re-checking after DSH upgrades.
 - Web page text quoting depends on the in-page injected `browserPageQuote` pill, `window.getSelection()`, host-side `MutationObserver`/`dom-ready` re-injection, and the composer's `insertQuote(text, summary)`. These are not public contracts either and need re-checking after DSH upgrades.
 - In-page drafts have no `<user_input>` wrapper and rely on `domInfoRule` matching block by block; the old-message rule `userInputRule` has been tightened to the old format so it does not mistakenly swallow new messages.
@@ -194,7 +205,7 @@ node test/client.test.mjs
 node test/picker.test.mjs
 ```
 
-`client.test.mjs` runs the real `client.js` with a minimal DOM shim, covering: one module / merged registration, web selection normalization/summary, multi-element interleaved `<dom_info>` rules, old `<user_input>` compatibility, draft text building/escaping, image receipt sending, desktop element commands and context menus, command registration and default bindings, conversation text projection, code preview line numbers, plain-text line numbers, session fallback for absolute-path addresses, no selection, non-quotable areas, and missing session.
+`client.test.mjs` runs the real `client.js` with a minimal DOM shim, covering: one module / merged registration, web selection normalization/summary, terminal selection text extraction/normalization/session attribution/selection clearing, fallback to a visible selection after focus leaves the terminal, multi-element interleaved `<dom_info>` rules, old `<user_input>` compatibility, draft text building/escaping, image receipt sending, desktop element commands and context menus, command registration and default bindings, conversation text projection, code preview line numbers, plain-text line numbers, session fallback for absolute-path addresses, no selection, non-quotable areas, and missing session.
 
 `picker.test.mjs` uses a minimal DOM shim to directly execute the shipped in-page `browserElementPicker` and `browserPageQuote`, covering: composer initialization, prefill restoration and serialization, consecutive clicks, cursor-position insertion, drag box capture returning capture rect, exit cleanup, and the web selection pill's display/click/quote result. Rendering, IME, `capturePage`, image upload, and page navigation in real pages still need on-device verification.
 
